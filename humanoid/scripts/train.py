@@ -41,4 +41,5 @@ def train(args):
 
 if __name__ == '__main__':
     args = get_args()
+    print("training with config: ", args)
     train(args)

@@ -69,7 +69,7 @@ class X1DHStandCfg(LeggedRobotCfg):
 
         terminate_after_contacts_on = ['base_link']
         penalize_contacts_on = ["base_link"]
-        self_collisions = 0  # 1 to disable, 0 to enable...bitwise filter
+        self_collisions = 1  # 1 to disable, 0 to enable...bitwise filter
         flip_visual_attachments = False
         replace_cylinder_with_capsule = False
         fix_base_link = False

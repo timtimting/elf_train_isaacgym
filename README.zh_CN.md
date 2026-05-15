@@ -26,20 +26,27 @@
 
 ### 使用
 #### Train:
-```python scripts/train.py --task=x1_dh_stand --run_name=<run_name> --headless```
+```python scripts/train.py --task=elf2_dh_stand --run_name=<run_name> --headless```
+```python scripts/train.py --task=elf3_dh_stand --run_name=<run_name> --headless```
 - 训练好的模型会存`/log/<experiment_name>/exported_data/<date_time><run_name>/model_<iteration>.pt` 其中 `<experiment_name>` 在config文件中定义.
 ![](doc/train.gif)
 
+使用tensorboard查看训练过程：
+```tensorboard --logdir=<模型文件存放地址>```
+
 #### Play:
-```python /scripts/play.py --task=x1_dh_stand --load_run=<date_time><run_name>```
+```python scripts/play.py --task=elf2_dh_stand --load_run=<date_time><run_name>```
+```python scripts/play.py --task=elf2_dh_stand --load_run=```
 ![](doc/play.gif)
 
 #### 生成jit模型:
-``` python scripts/export_policy_dh.py --task=x1_dh_stand --load_run=<date_time><run_name>  ```
+``` python scripts/export_policy_dh.py --task=elf2_dh_stand --load_run=<date_time><run_name>  ```
+``` python scripts/export_policy_dh.py --task=elf3_dh_stand --load_run=<date_time><run_name>  ```
 - jit模型会存在 ``` log/exported_policies/<date_time>```
 
 #### 生成onnx模型:
-``` python scripts/export_onnx_dh.py --task=x1_dh_stand --load_run=<date_time>  ```
+``` python scripts/export_onnx_dh.py --task=elf2_dh_stand --load_run=<date_time>  ```
+``` python scripts/export_onnx_dh.py --task=elf3_dh_stand --load_run=<date_time>  ```
 - onnx模型会存在 ```log/exported_policies/<date_time>```
 
 #### 参数说明：

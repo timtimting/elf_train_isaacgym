@@ -52,6 +52,21 @@ class Elf2DHStandCfg(LeggedRobotCfg):
         use_ref_actions = False
         num_commands = 5 # sin_pos cos_pos vx vy vz
 
+        # # change the observation dim
+        # frame_stack = 66      #all histroy obs num
+        # short_frame_stack = 5   #short history step
+        # c_frame_stack = 3  #all histroy privileged obs num
+        # num_single_obs = 98 # 5 + 29*3 + 3 + 3
+        # num_observations = int(frame_stack * num_single_obs)
+        # single_num_privileged_obs = 73 + (29 - 12) * 3 + 17
+        # single_linvel_index = 53
+        # num_privileged_obs = int(c_frame_stack * single_num_privileged_obs)
+        # num_actions = 29
+        # num_envs = 2048
+        # episode_length_s = 24 #episode length in seconds
+        # use_ref_actions = False
+        # num_commands = 5 # sin_pos cos_pos vx vy vz
+
     class safety:
         # safety factors
         pos_limit = 1.0
@@ -61,6 +76,7 @@ class Elf2DHStandCfg(LeggedRobotCfg):
 
     class asset(LeggedRobotCfg.asset):
         file = '{LEGGED_GYM_ROOT_DIR}/resources/robots/elf2/urdf/elf2_trunk_dof12.urdf'
+        # file = '{LEGGED_GYM_ROOT_DIR}/resources/robots/elf3_dof29/urdf/elf3.urdf'
         xml_file = '{LEGGED_GYM_ROOT_DIR}/resources/robots/x1/mjcf/xyber_x1_flat.xml'
 
         name = "elf2"
@@ -69,7 +85,7 @@ class Elf2DHStandCfg(LeggedRobotCfg):
 
         terminate_after_contacts_on = ['base_link', "hip"]
         penalize_contacts_on = ["base_link", "knee_y"]
-        self_collisions = 0  # 1 to disable, 0 to enable...bitwise filter
+        self_collisions = 1   # 1 to disable, 0 to enable...bitwise filter
         flip_visual_attachments = False
         replace_cylinder_with_capsule = True
         fix_base_link = False
@@ -125,6 +141,78 @@ class Elf2DHStandCfg(LeggedRobotCfg):
     class init_state(LeggedRobotCfg.init_state):
         pos = [0.0, 0.0, 1.1]
 
+        # default_joint_angles = {  # = target angles [rad] when action = 0.0
+        #     "waist_y_joint" : 0.,
+        #     "waist_x_joint" : 0.,
+        #     "waist_z_joint" : 0.,
+
+        #     "l_hip_y_joint" : -0.4,   # 左腿_髋关节_z轴
+        #     "l_hip_x_joint" : 0.,   # 左腿_髋关节_x轴
+        #     "l_hip_z_joint" : 0.,   # 左腿_髋关节_y轴
+        #     "l_knee_y_joint" : 0.8,   # 左腿_膝关节_y轴
+        #     "l_ankle_y_joint" : -0.4,   # 左腿_踝关节_y轴
+        #     "l_ankle_x_joint" : 0.,   # 左腿_踝关节_x轴
+
+        #     "r_hip_y_joint" : -0.4,   # 右腿_髋关节_z轴    
+        #     "r_hip_x_joint" : 0.,   # 右腿_髋关节_x轴
+        #     "r_hip_z_joint"  :0.,   # 右腿_髋关节_y轴
+        #     "r_knee_y_joint" : 0.8,   # 右腿_膝关节_y轴
+        #     "r_ankle_y_joint" : -0.4,   # 右腿_踝关节_y轴
+        #     "r_ankle_x_joint" : 0.,   # 右腿_踝关节_x轴
+
+        #     "l_shoulder_y_joint" : 0.5,   # 左臂_肩关节_y轴
+        #     "l_shoulder_x_joint" : 0.3,   # 左臂_肩关节_x轴
+        #     "l_shoulder_z_joint" : -0.1,   # 左臂_肩关节_z轴
+        #     "l_elbow_y_joint" : -0.2,   # 左臂_肘关节_y轴
+        #     "l_wrist_x_joint" : 0.,   # 左臂_腕关节_x轴
+        #     "l_wrist_y_joint" : 0.,   # 左臂_腕关节_y轴
+        #     "l_wrist_z_joint" : 0.,
+
+        #     "r_shoulder_y_joint" : 0.5,   # 右臂_肩关节_y轴
+        #     "r_shoulder_x_joint" : -0.3,   # 右臂_肩关节_x轴
+        #     "r_shoulder_z_joint" : 0.1,   # 右臂_肩关节_z轴
+        #     "r_elbow_y_joint" : -0.2,   # 右臂_肘关节_y轴
+        #     "r_wrist_x_joint" : 0.,   # 右臂_腕关节_x轴
+        #     "r_wrist_y_joint" : 0.,   # 右臂_腕关节_y轴
+        #     "r_wrist_z_joint" : 0.,
+        # }
+
+        # default_joint_angles = {  # = target angles [rad] when action = 0.0
+        #     "waist_y_joint" : 0.,
+        #     "waist_x_joint" : 0.,
+        #     "waist_z_joint" : 0.,
+
+        #     "l_hip_y_joint" : -0.4,   # 左腿_髋关节_z轴
+        #     "l_hip_x_joint" : 0.,   # 左腿_髋关节_x轴
+        #     "l_hip_z_joint" : 0.,   # 左腿_髋关节_y轴
+        #     "l_knee_y_joint" : 0.8,   # 左腿_膝关节_y轴
+        #     "l_ankle_y_joint" : -0.4,   # 左腿_踝关节_y轴
+        #     "l_ankle_x_joint" : 0.,   # 左腿_踝关节_x轴
+
+        #     "r_hip_y_joint" : -0.4,   # 右腿_髋关节_z轴    
+        #     "r_hip_x_joint" : 0.,   # 右腿_髋关节_x轴
+        #     "r_hip_z_joint"  :0.,   # 右腿_髋关节_y轴
+        #     "r_knee_y_joint" : 0.8,   # 右腿_膝关节_y轴
+        #     "r_ankle_y_joint" : -0.4,   # 右腿_踝关节_y轴
+        #     "r_ankle_x_joint" : 0.,   # 右腿_踝关节_x轴
+
+        #     "l_shoulder_y_joint" : 0.5,   # 左臂_肩关节_y轴
+        #     "l_shoulder_x_joint" : 0.3,   # 左臂_肩关节_x轴
+        #     "l_shoulder_z_joint" : -0.1,   # 左臂_肩关节_z轴
+        #     "l_elbow_y_joint" : -0.2,   # 左臂_肘关节_y轴
+        #     "l_wrist_x_joint" : 0.,   # 左臂_腕关节_x轴
+        #     "l_wrist_y_joint" : 0.,   # 左臂_腕关节_y轴
+        #     "l_wrist_z_joint" : 0.,
+
+        #     "r_shoulder_y_joint" : 0.5,   # 右臂_肩关节_y轴
+        #     "r_shoulder_x_joint" : -0.3,   # 右臂_肩关节_x轴
+        #     "r_shoulder_z_joint" : 0.1,   # 右臂_肩关节_z轴
+        #     "r_elbow_y_joint" : -0.2,   # 右臂_肘关节_y轴
+        #     "r_wrist_x_joint" : 0.,   # 右臂_腕关节_x轴
+        #     "r_wrist_y_joint" : 0.,   # 右臂_腕关节_y轴
+        #     "r_wrist_z_joint" : 0.,
+        # }
+
         default_joint_angles = {  # = target angles [rad] when action = 0.0
             'l_hip_z_joint': 0.0,
             'l_hip_x_joint': 0.0,
@@ -141,17 +229,88 @@ class Elf2DHStandCfg(LeggedRobotCfg):
             'r_ankle_x_joint': 0.0,
         }
 
-    class control(LeggedRobotCfg.control):
+    class control(LeggedRobotCfg.control):                                                                      # LeggedGym定义中有注释
         # PD Drive parameters:
-        control_type = 'P'
+        control_type = 'P'                                                                                      # P: position, V: velocity, T: torques
 
-        stiffness = {'hip_z': 100, 'hip_x': 100, 'hip_y': 100, 'knee_y': 100, 'ankle_y': 10, 'ankle_x': 10}
-        damping = {'hip_z': 2, 'hip_x': 2, 'hip_y': 2, 'knee_y': 2, 'ankle_y': 1, 'ankle_x': 1}
+        stiffness = {'hip_z': 100, 'hip_x': 100, 'hip_y': 100, 'knee_y': 100, 'ankle_y': 10, 'ankle_x': 10}     # 刚度参数（比例增益），较高的值表示关节更硬、相应更快，较小的值，表示更有适应性
+        damping = {'hip_z': 2, 'hip_x': 2, 'hip_y': 2, 'knee_y': 2, 'ankle_y': 1, 'ankle_x': 1}                 # 阻尼参数（微分增益）
+
+        # stiffness = {  # = target angles [rad] when action = 0.0
+        #     "waist_y_joint" : 500,
+        #     "waist_x_joint" : 500,
+        #     "waist_z_joint" : 300,
+
+        #     "l_hip_y_joint" : 150,   # 左腿_髋关节_z轴
+        #     "l_hip_x_joint" : 100,   # 左腿_髋关节_x轴
+        #     "l_hip_z_joint" : 100,   # 左腿_髋关节_y轴
+        #     "l_knee_y_joint" : 200,   # 左腿_膝关节_y轴
+        #     "l_ankle_y_joint" : 50,   # 左腿_踝关节_y轴
+        #     "l_ankle_x_joint" : 20,   # 左腿_踝关节_x轴
+
+        #     "r_hip_y_joint" : 150,   # 右腿_髋关节_z轴    
+        #     "r_hip_x_joint" : 100,   # 右腿_髋关节_x轴
+        #     "r_hip_z_joint"  : 100,   # 右腿_髋关节_y轴
+        #     "r_knee_y_joint" : 200,   # 右腿_膝关节_y轴
+        #     "r_ankle_y_joint" : 50,   # 右腿_踝关节_y轴
+        #     "r_ankle_x_joint" : 20,   # 右腿_踝关节_x轴
+
+        #     # "l_shoulder_y_joint" : 80,   # 左臂_肩关节_y轴
+        #     # "l_shoulder_x_joint" : 80,   # 左臂_肩关节_x轴
+        #     # "l_shoulder_z_joint" : 80,   # 左臂_肩关节_z轴
+        #     # "l_elbow_y_joint" : 60,   # 左臂_肘关节_y轴
+        #     # "l_wrist_x_joint" : 20,   # 左臂_腕关节_x轴
+        #     # "l_wrist_y_joint" : 20,   # 左臂_腕关节_y轴
+        #     # "l_wrist_z_joint" : 20,
+
+        #     # "r_shoulder_y_joint" : 80,   # 右臂_肩关节_y轴
+        #     # "r_shoulder_x_joint" : 80,   # 右臂_肩关节_x轴
+        #     # "r_shoulder_z_joint" : 80,   # 右臂_肩关节_z轴
+        #     # "r_elbow_y_joint" : 60,   # 右臂_肘关节_y轴
+        #     "r_wrist_x_joint" : 20,   # 右臂_腕关节_x轴
+        #     "r_wrist_y_joint" : 20,   # 右臂_腕关节_y轴
+        #     "r_wrist_z_joint" : 20,
+        # }
+        # damping = {  # = target angles [rad] when action = 0.0
+        #     "waist_y_joint" : 3,
+        #     "waist_x_joint" : 3,
+        #     "waist_z_joint" : 3,
+
+        #     "l_hip_y_joint" : 2,   # 左腿_髋关节_z轴
+        #     "l_hip_x_joint" : 2,   # 左腿_髋关节_x轴
+        #     "l_hip_z_joint" : 2,   # 左腿_髋关节_y轴
+        #     "l_knee_y_joint" : 5,   # 左腿_膝关节_y轴
+        #     "l_ankle_y_joint" : 1,   # 左腿_踝关节_y轴
+        #     "l_ankle_x_joint" : 1,   # 左腿_踝关节_x轴
+
+        #     "r_hip_y_joint" : 2,   # 右腿_髋关节_z轴    
+        #     "r_hip_x_joint" : 2,   # 右腿_髋关节_x轴
+        #     "r_hip_z_joint"  : 2,   # 右腿_髋关节_y轴
+        #     "r_knee_y_joint" : 5,   # 右腿_膝关节_y轴
+        #     "r_ankle_y_joint" : 1,   # 右腿_踝关节_y轴
+        #     "r_ankle_x_joint" : 1,   # 右腿_踝关节_x轴
+
+        #     # "l_shoulder_y_joint" : 2,   # 左臂_肩关节_y轴
+        #     # "l_shoulder_x_joint" : 2,   # 左臂_肩关节_x轴
+        #     # "l_shoulder_z_joint" : 2,   # 左臂_肩关节_z轴
+        #     # "l_elbow_y_joint" : 2,   # 左臂_肘关节_y轴
+        #     # "l_wrist_x_joint" : 1,   # 左臂_腕关节_x轴
+        #     # "l_wrist_y_joint" : 1,   # 左臂_腕关节_y轴
+        #     # "l_wrist_z_joint" : 1,
+
+        #     # "r_shoulder_y_joint" : 2,   # 右臂_肩关节_y轴
+        #     # "r_shoulder_x_joint" : 2,   # 右臂_肩关节_x轴
+        #     # "r_shoulder_z_joint" : 2,   # 右臂_肩关节_z轴
+        #     # "r_elbow_y_joint" : 2,   # 右臂_肘关节_y轴
+        #     "r_wrist_x_joint" : 1,   # 右臂_腕关节_x轴
+        #     "r_wrist_y_joint" : 1,   # 右臂_腕关节_y轴
+        #     "r_wrist_z_joint" : 1,
+        # }
 
         # action scale: target angle = actionScale * action + defaultAngle
         action_scale = 0.5
         # decimation: Number of control action updates @ sim DT per policy DT
-        decimation = 10  # 50hz 100hz
+        decimation = 10  # 50hz 100hz                                                                           # 控制策略的执行频率-相对于-仿真频率的比率
 
     class sim(LeggedRobotCfg.sim):
         dt = 0.001  # 200 Hz 1000 Hz
@@ -206,7 +365,7 @@ class Elf2DHStandCfg(LeggedRobotCfg):
         randomize_motor_offset = True
         motor_offset_range = [-0.035, 0.035] # Offset to add to the motor angles
         
-        randomize_joint_friction = True
+        randomize_joint_friction = True # 摩擦力
         randomize_joint_friction_each_joint = False
         joint_friction_range = [0.01, 1.15]
         joint_1_friction_range = [0.01, 1.15]
@@ -220,7 +379,7 @@ class Elf2DHStandCfg(LeggedRobotCfg):
         joint_9_friction_range = [0.5, 1.3]
         joint_10_friction_range = [0.5, 1.3]
 
-        randomize_joint_damping = True
+        randomize_joint_damping = True # 阻尼
         randomize_joint_damping_each_joint = False
         joint_damping_range = [0.3, 1.5]
         joint_1_damping_range = [0.3, 1.5]
@@ -304,8 +463,8 @@ class Elf2DHStandCfg(LeggedRobotCfg):
         soft_dof_vel_limit = 0.9
         soft_torque_limit = 0.9
         base_height_target = 0.98
-        foot_min_dist = 0.15
-        foot_max_dist = 1.0
+        foot_min_dist = 0.15  # 0.5 # 0.15
+        foot_max_dist = 1.0 # 0.75 # 1.0
 
         # final_swing_joint_pos = final_swing_joint_delta_pos + default_pos
         final_swing_joint_delta_pos = [0.0, 0.0, -0.16, 0.32, -0.16, 0.0,
@@ -313,7 +472,7 @@ class Elf2DHStandCfg(LeggedRobotCfg):
         target_feet_height = 0.03 
         target_feet_height_max = 0.06
         feet_to_ankle_distance = 0.04
-        cycle_time = 0.7
+        cycle_time = 0.5 # 0.7 # 0.5 步频  越高步频越快
         # if true negative total rewards are clipped at zero (avoids early termination problems)
         only_positive_rewards = True
         # tracking reward = exp(-error*sigma)
@@ -325,24 +484,24 @@ class Elf2DHStandCfg(LeggedRobotCfg):
             feet_clearance = 1.
             feet_contact_number = 2.0
             # gait
-            feet_air_time = 1.2
-            foot_slip = -0.1
+            feet_air_time = 2.0 # 1.2 # 2.0
+            foot_slip = -0.14
             feet_distance = 0.2
             knee_distance = 0.2
             # contact 
             feet_contact_forces = -0.01
             # vel tracking
-            tracking_lin_vel = 1.8
-            tracking_ang_vel = 1.1
+            tracking_lin_vel = 2.5  # 1.8 # 2.5
+            tracking_ang_vel = 2.0  # 1.1  #2.0
             vel_mismatch_exp = 0.5  # lin_z; ang x,y
             low_speed = 0.2
-            track_vel_hard = 0.5
+            track_vel_hard = 0.5 # 0.5  # 1.0
             # base pos
             default_joint_pos = 1.0
             orientation = 1.
-            feet_rotation = 0.3
-            base_height = 0.2
-            base_acc = 0.2
+            feet_rotation = 0.3 # 0.3  # 0.1
+            base_height = 0.2 # 0.2
+            base_acc = 0.2 # 0.2  #0.1
             # energy
             action_smoothness = -0.002
             torques = -8e-9

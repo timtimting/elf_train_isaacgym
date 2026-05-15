@@ -105,25 +105,74 @@ def quaternion_to_euler_array(quat):
     # Returns roll, pitch, yaw in a NumPy array in radians
     return np.array([roll_x, pitch_y, yaw_z])
 
+def _sensor_data(data, names):
+    for name in names:
+        try:
+            return data.sensor(name).data
+        except KeyError:
+            continue
+    raise KeyError(f"None of the expected sensors were found: {names}")
+
+def _find_joint_id(model, joint_name):
+    candidates = [joint_name]
+    if joint_name.endswith('_joint'):
+        candidates.append(joint_name[:-len('_joint')])
+
+    for candidate in candidates:
+        joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, candidate)
+        if joint_id != -1:
+            return joint_id
+    raise KeyError(f"Joint '{joint_name}' was not found in the Mujoco model")
+
+def _find_actuator_id(model, joint_id, joint_name):
+    actuator_ids = np.where(model.actuator_trnid[:, 0] == joint_id)[0]
+    if len(actuator_ids) > 0:
+        return int(actuator_ids[0])
+
+    actuator_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, joint_name)
+    if actuator_id != -1:
+        return actuator_id
+    raise KeyError(f"No actuator was found for joint '{joint_name}'")
+
+def _get_joint_state_indices(model, joint_names):
+    qpos_indices = []
+    qvel_indices = []
+    for joint_name in joint_names:
+        joint_id = _find_joint_id(model, joint_name)
+        joint_type = model.jnt_type[joint_id]
+        if joint_type not in (mujoco.mjtJoint.mjJNT_HINGE, mujoco.mjtJoint.mjJNT_SLIDE):
+            raise ValueError(f"Joint '{joint_name}' is not a single-DOF hinge/slide joint")
+        qpos_indices.append(model.jnt_qposadr[joint_id])
+        qvel_indices.append(model.jnt_dofadr[joint_id])
+    return np.array(qpos_indices, dtype=np.int32), np.array(qvel_indices, dtype=np.int32)
+
+def _get_control_indices(model, joint_names):
+    joint_ids = [_find_joint_id(model, name) for name in joint_names]
+    qpos_indices, qvel_indices = _get_joint_state_indices(model, joint_names)
+    actuator_indices = np.array([
+        _find_actuator_id(model, joint_id, joint_name)
+        for joint_id, joint_name in zip(joint_ids, joint_names)
+    ], dtype=np.int32)
+    return qpos_indices, qvel_indices, actuator_indices
+
 def get_obs(data,model):
     '''Extracts an observation from the mujoco data structure
     '''
     q = data.qpos.astype(np.double)
     dq = data.qvel.astype(np.double)
-    quat = data.sensor('body-orientation').data[[1, 2, 3, 0]].astype(np.double)
+    quat = _sensor_data(data, ('body-orientation', 'Body_Quat', 'torso_quat'))[[1, 2, 3, 0]].astype(np.double)
     r = R.from_quat(quat)
     v = r.apply(data.qvel[:3], inverse=True).astype(np.double)  # In the base frame
-    omega = data.sensor('body-angular-velocity').data.astype(np.double)
+    omega = _sensor_data(data, ('body-angular-velocity', 'Body_Gyro', 'torso_ang_vel')).astype(np.double)
     gvec = r.apply(np.array([0., 0., -1.]), inverse=True).astype(np.double)
     foot_positions = []
     foot_forces = []
+    base_pos = data.qpos[:3].copy().astype(np.double)
     for i in range(model.nbody):
         body_name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, i)
-        if '5_link' or 'ankle_roll' in body_name:  # according to model name
+        if body_name and any(name in body_name for name in ('5_link', 'ankle_roll', 'ankle_x')):
             foot_positions.append(data.xpos[i][2].copy().astype(np.double))
             foot_forces.append(data.cfrc_ext[i][2].copy().astype(np.double)) 
-        if 'base_link' or 'waist_link' in body_name:  # according to model name
-            base_pos = data.xpos[i][:3].copy().astype(np.double)
     return (q, dq, quat, v, omega, gvec, base_pos, foot_positions, foot_forces)
 
 def pd_control(target_q, q, kp, target_dq, dq, kd, cfg):
@@ -131,6 +180,47 @@ def pd_control(target_q, q, kp, target_dq, dq, kd, cfg):
     '''
     torque_out = (target_q + cfg.robot_config.default_dof_pos - q ) * kp - dq * kd
     return torque_out
+
+def _gain_array(gains, joint_names, num_actions):
+    if len(gains) == num_actions:
+        if all(name in gains for name in joint_names):
+            return np.array([gains[name] for name in joint_names], dtype=np.double)
+        return np.array(list(gains.values()), dtype=np.double)
+
+    if len(gains) * 2 == num_actions:
+        return np.array(list(gains.values()) * 2, dtype=np.double)
+
+    values = []
+    for joint_name in joint_names:
+        for gain_name, gain_value in gains.items():
+            if gain_name in joint_name:
+                values.append(gain_value)
+                break
+        else:
+            raise KeyError(f"No gain was found for joint '{joint_name}'")
+    return np.array(values, dtype=np.double)
+
+def _sim2sim_list(env_cfg, name, fallback):
+    sim2sim_cfg = getattr(env_cfg, "sim2sim", None)
+    values = getattr(sim2sim_cfg, name, None) if sim2sim_cfg is not None else None
+    if values is None:
+        return list(fallback)
+    return list(values)
+
+def _sim2sim_tau_limits(env_cfg, joint_names):
+    sim2sim_cfg = getattr(env_cfg, "sim2sim", None)
+    torque_limits = getattr(sim2sim_cfg, "torque_limits", None) if sim2sim_cfg is not None else None
+    if torque_limits is None:
+        return 500. * np.ones(len(joint_names), dtype=np.double)
+    return _gain_array(torque_limits, joint_names, len(joint_names)) * env_cfg.safety.torque_limit
+
+def _actuator_ctrl_limits(model, actuator_indices, fallback):
+    limits = fallback.copy()
+    ctrl_limited = model.actuator_ctrllimited[actuator_indices].astype(bool)
+    if np.any(ctrl_limited):
+        ctrl_ranges = np.abs(model.actuator_ctrlrange[actuator_indices[ctrl_limited]])
+        limits[ctrl_limited] = np.minimum(limits[ctrl_limited], np.min(ctrl_ranges, axis=1))
+    return limits
 
 
 def run_mujoco(policy, cfg, env_cfg):
@@ -151,8 +241,22 @@ def run_mujoco(policy, cfg, env_cfg):
     model.opt.timestep = cfg.sim_config.dt
     # model data
     data = mujoco.MjData(model)
-    num_actuated_joints = env_cfg.env.num_actions  # This should match the number of actuated joints in your model
-    data.qpos[-num_actuated_joints:] = cfg.robot_config.default_dof_pos
+    controlled_joint_names = cfg.robot_config.joint_names
+    qpos_indices, qvel_indices, actuator_indices = _get_control_indices(model, controlled_joint_names)
+    tau_limit = _actuator_ctrl_limits(model, actuator_indices, cfg.robot_config.tau_limit)
+    data.qpos[qpos_indices] = cfg.robot_config.default_dof_pos
+
+    locked_joint_names = cfg.robot_config.locked_joint_names
+    if locked_joint_names:
+        locked_qpos_indices, locked_qvel_indices = _get_joint_state_indices(model, locked_joint_names)
+        locked_qpos = data.qpos[locked_qpos_indices].copy()
+        print("Lock passive joints:", locked_joint_names)
+    else:
+        locked_qpos_indices = np.array([], dtype=np.int32)
+        locked_qvel_indices = np.array([], dtype=np.int32)
+        locked_qpos = np.array([], dtype=np.double)
+
+    print("Control joints:", controlled_joint_names)
 
 
     mujoco.mj_step(model, data)
@@ -172,10 +276,14 @@ def run_mujoco(policy, cfg, env_cfg):
     np.set_printoptions(formatter={'float': '{:0.4f}'.format})
 
     for _ in range(int(cfg.sim_config.sim_duration / cfg.sim_config.dt)):
+        if locked_joint_names:
+            data.qpos[locked_qpos_indices] = locked_qpos
+            data.qvel[locked_qvel_indices] = 0.
+
         # Obtain an observation
         q, dq, quat, v, omega, gvec, base_pos, foot_positions, foot_forces = get_obs(data,model)
-        q = q[-env_cfg.env.num_actions:]
-        dq = dq[-env_cfg.env.num_actions:]
+        q = q[qpos_indices]
+        dq = dq[qvel_indices]
         
         base_z = base_pos[2]
         foot_z = foot_positions
@@ -233,10 +341,11 @@ def run_mujoco(policy, cfg, env_cfg):
         # Generate PD control
         tau = pd_control(target_q, q, cfg.robot_config.kps,
                         target_dq, dq, cfg.robot_config.kds, cfg)  # Calc torques
-        tau = np.clip(tau, -cfg.robot_config.tau_limit, cfg.robot_config.tau_limit)  # Clamp torques
+        tau = np.clip(tau, -tau_limit, tau_limit)  # Clamp torques
         
-        data.ctrl = tau
-        applied_tau = data.actuator_force
+        data.ctrl[:] = 0.
+        data.ctrl[actuator_indices] = tau
+        applied_tau = data.actuator_force[actuator_indices]
 
         mujoco.mj_step(model, data)
         viewer.render()
@@ -304,17 +413,22 @@ if __name__ == '__main__':
         class sim_config:
             mujoco_model_path = env_cfg.asset.xml_file.format(LEGGED_GYM_ROOT_DIR=LEGGED_GYM_ROOT_DIR)
             sim_duration = 100.0
-            dt = 0.001
-            decimation = 10
+            dt = env_cfg.sim.dt
+            decimation = env_cfg.control.decimation
 
         class robot_config:
+            joint_names = _sim2sim_list(env_cfg, "joint_names", env_cfg.init_state.default_joint_angles.keys())
+            locked_joint_names = _sim2sim_list(env_cfg, "locked_joint_names", [])
             # get PD gain
-            kps = np.array([env_cfg.control.stiffness[joint] for joint in env_cfg.control.stiffness.keys()]*2, dtype=np.double)
-            kds = np.array([env_cfg.control.damping[joint] for joint in env_cfg.control.damping.keys()]*2, dtype=np.double)
+            kps = _gain_array(env_cfg.control.stiffness, joint_names, env_cfg.env.num_actions)
+            kds = _gain_array(env_cfg.control.damping, joint_names, env_cfg.env.num_actions)
 
-            tau_limit = 500. * np.ones(env_cfg.env.num_actions, dtype=np.double)  # 定义关节力矩的限制
+            tau_limit = _sim2sim_tau_limits(env_cfg, joint_names)  # 定义关节力矩的限制
 
-            default_dof_pos = np.array(list(env_cfg.init_state.default_joint_angles.values()))
+            default_dof_pos = np.array(
+                [env_cfg.init_state.default_joint_angles[joint_name] for joint_name in joint_names],
+                dtype=np.double,
+            )
 
     # load model
     root_path = os.path.join(LEGGED_GYM_ROOT_DIR, 'logs', args.task, 'exported_policies')
@@ -330,5 +444,3 @@ if __name__ == '__main__':
     print("Load model from:", model_path)
 
     run_mujoco(policy, Sim2simCfg(), env_cfg)
-
-    

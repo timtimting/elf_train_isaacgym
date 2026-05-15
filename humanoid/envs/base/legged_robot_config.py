@@ -133,7 +133,7 @@ class LeggedRobotCfg(BaseConfig):
         collapse_fixed_joints = True # merge bodies connected by fixed joints. Specific fixed joints can be kept by adding " <... dont_collapse="true">
         fix_base_link = False # fixe the base of the robot
         default_dof_drive_mode = 3 # see GymDofDriveModeFlags (0 is none, 1 is pos tgt, 2 is vel tgt, 3 effort)
-        self_collisions = 0 # 1 to disable, 0 to enable...bitwise filter
+        self_collisions = 1 # 1 to disable, 0 to enable...bitwise filter
         replace_cylinder_with_capsule = True # replace collision cylinders with capsules, leads to faster/more stable simulation
         flip_visual_attachments = True # Some .obj meshes must be flipped from y-up to z-up
         
@@ -290,16 +290,16 @@ class LeggedRobotCfg(BaseConfig):
             dof_acc = -0.0
             base_height = -0. 
             feet_air_time =  0.0
-            collision = -0.
+            collision = -0.99
             feet_stumble = -0.0 
             action_rate = -0.
             stand_still = -0.
 
         only_positive_rewards = True # if true negative total rewards are clipped at zero (avoids early termination problems)
         tracking_sigma = 0.25 # tracking reward = exp(-error^2/sigma)
-        soft_dof_pos_limit = 1. # percentage of urdf limits, values above this limit are penalized
-        soft_dof_vel_limit = 1.
-        soft_torque_limit = 1.
+        # soft_dof_pos_limit = 1. # percentage of urdf limits, values above this limit are penalized
+        # soft_dof_vel_limit = 1.
+        # soft_torque_limit = 1.
         max_contact_force = 100. # forces above this value are penalized
 
     class normalization:

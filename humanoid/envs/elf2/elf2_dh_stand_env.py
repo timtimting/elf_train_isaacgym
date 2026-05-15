@@ -374,10 +374,10 @@ class Elf2DHStandEnv(LeggedRobot):
         # 73
         privileged_obs_buf = torch.cat((
             self.command_input,  # 2 + 3
-            (self.dof_pos - self.default_joint_pd_target) * self.obs_scales.dof_pos,  # 12
-            self.dof_vel * self.obs_scales.dof_vel,  # 12
-            self.actions,  # 12
-            diff,  # 12
+            (self.dof_pos - self.default_joint_pd_target) * self.obs_scales.dof_pos,  # 12 29
+            self.dof_vel * self.obs_scales.dof_vel,  # 12 29
+            self.actions,  # 12 29
+            diff,  # 12 29
             self.base_lin_vel * self.obs_scales.lin_vel,  # 3
             self.base_ang_vel * self.obs_scales.ang_vel,  # 3
             self.base_euler_xyz * self.obs_scales.quat,  # 3
@@ -444,9 +444,9 @@ class Elf2DHStandEnv(LeggedRobot):
         # 47
         obs_buf = torch.cat((
             self.command_input,  # 5 = 2D(sin cos) + 3D(vel_x, vel_y, aug_vel_yaw)
-            q,    # 12
-            dq,  # 12
-            self.actions,   # 12
+            q,    # 12 29
+            dq,  # 12 29
+            self.actions,   # 12 29
             self.lagged_base_ang_vel * self.obs_scales.ang_vel,  # 3
             self.lagged_base_euler_xyz * self.obs_scales.quat,  # 3
         ), dim=-1)
@@ -579,7 +579,7 @@ class Elf2DHStandEnv(LeggedRobot):
         r[stand_command] = 1.0
         return r
     
-    def _reward_feet_distance(self):
+    def _reward_feet_distance(self):                                                                            # 鼓励机器人保持双脚在理想距离范围内 - 既不能太近（避免碰撞），也不能太远（避免步幅过大导致失衡）。
         """
         Calculates the reward based on the distance between the feet. Penilize feet get close to each other or too far away.
         """
@@ -589,9 +589,9 @@ class Elf2DHStandEnv(LeggedRobot):
         max_df = self.cfg.rewards.foot_max_dist
         d_min = torch.clamp(foot_dist - fd, -0.5, 0.)
         d_max = torch.clamp(foot_dist - max_df, 0, 0.5)
-        return (torch.exp(-torch.abs(d_min) * 100) + torch.exp(-torch.abs(d_max) * 100)) / 2
+        return (torch.exp(-torch.abs(d_min) * 100) + torch.exp(-torch.abs(d_max) * 100)) / 2                    # 两脚之间的距离 超出 foot_min_dist， foot_max_dist 时，奖励输出接近0.5。在范围内时，奖励输出接近1。
 
-    def _reward_knee_distance(self):
+    def _reward_knee_distance(self):                                                                            # 鼓励人形机器人的双脚保持在一个理想的间距范围内 - 既不能太近也不能太远。
         """
         Calculates the reward based on the distance between the knee of the humanoid.
         """
@@ -601,18 +601,18 @@ class Elf2DHStandEnv(LeggedRobot):
         max_df = self.cfg.rewards.foot_max_dist / 2
         d_min = torch.clamp(foot_dist - fd, -0.5, 0.)
         d_max = torch.clamp(foot_dist - max_df, 0, 0.5)
-        return (torch.exp(-torch.abs(d_min) * 100) + torch.exp(-torch.abs(d_max) * 100)) / 2
+        return (torch.exp(-torch.abs(d_min) * 100) + torch.exp(-torch.abs(d_max) * 100)) / 2                    # 膝盖距离 超出 foot_min_dist， foot_max_dist 时，奖励输出接近0.5。在范围内时，奖励输出接近1。
 
-    def _reward_foot_slip(self):
+    def _reward_foot_slip(self):                                                                                # 惩罚脚步滑动
         """
         Calculates the reward for minimizing foot slip. The reward is based on the contact forces 
         and the speed of the feet. A contact threshold is used to determine if the foot is in contact 
         with the ground. The speed of the foot is calculated and scaled by the contact conditions.
         """
-        contact = self.contact_forces[:, self.feet_indices, 2] > 5.
-        foot_speed_norm = torch.norm(self.rigid_state[:, self.feet_indices, 10:12], dim=2)
-        rew = torch.sqrt(foot_speed_norm)
-        rew *= contact
+        contact = self.contact_forces[:, self.feet_indices, 2] > 5.                                             # 接触力大于5N，则判断为接触
+        foot_speed_norm = torch.norm(self.rigid_state[:, self.feet_indices, 10:12], dim=2)                      # 求脚接触时的，水平速度，提取x、y方向的速度后求范数
+        rew = torch.sqrt(foot_speed_norm)                                                                       # 对脚的水平速度求平方根，避免惩罚过大
+        rew *= contact                                                                                          # 只惩罚接触地面的脚
         return torch.sum(rew, dim=1)
 
     def _reward_feet_air_time(self):
@@ -621,91 +621,94 @@ class Elf2DHStandEnv(LeggedRobot):
         checking the first contact with the ground after being in the air. The air time is
         limited to a maximum value for reward calculation.
         """
-        contact = self.contact_forces[:, self.feet_indices, 2] > 5.
-        stance_mask = self._get_stance_mask().clone()
-        stance_mask[torch.norm(self.commands[:, :3], dim=1) < 0.05] = 1
-        self.contact_filt = torch.logical_or(torch.logical_or(contact, stance_mask), self.last_contacts)
+        contact = self.contact_forces[:, self.feet_indices, 2] > 5.                                             # 接触力大于5N，则判断为接触
+        stance_mask = self._get_stance_mask().clone()                                                           # 获得应该接触地面的脚
+        stance_mask[torch.norm(self.commands[:, :3], dim=1) < 0.05] = 1                                         # 接受指令为站立时，双脚接触地面
+        self.contact_filt = torch.logical_or(torch.logical_or(contact, stance_mask), self.last_contacts)        # 通过contact、stance_mask、last_contacts来综合判断是否被认为接触地面
         self.last_contacts = contact
-        first_contact = (self.feet_air_time > 0.) * self.contact_filt
-        self.feet_air_time += self.dt
-        air_time = self.feet_air_time.clamp(0, 0.5) * first_contact
-        self.feet_air_time *= ~self.contact_filt
+        first_contact = (self.feet_air_time > 0.) * self.contact_filt                                           # 首次接触为：空中时间>0且当前接触
+        self.feet_air_time += self.dt                                                                           # 更新空中时间
+        air_time = self.feet_air_time.clamp(0, 0.5) * first_contact                                             # 计算每只脚空中时间，空中时间限制在0.5之内
+        self.feet_air_time *= ~self.contact_filt                                                                # 如果接触地面，则空中时间为0
         return air_time.sum(dim=1)
 
-    def _reward_feet_contact_number(self):
+    def _reward_feet_contact_number(self):                                                                      # 基于脚部接触状态与步态相位匹配度的奖励函数
         """
         Calculates a reward based on the number of feet contacts aligning with the gait phase. 
         Rewards or penalizes depending on whether the foot contact matches the expected gait phase.
         """
         contact = self.contact_forces[:, self.feet_indices, 2] > 5.
         stance_mask = self._get_stance_mask().clone()
-        stance_mask[torch.norm(self.commands[:, :3], dim=1) <= self.cfg.commands.stand_com_threshold] = 1
+        stance_mask[torch.norm(self.commands[:, :3], dim=1) <= self.cfg.commands.stand_com_threshold] = 1       # commands[:, :3]为速度指令，stance_mask的索引为一个一维张量tenser，所以会根据tenser中，为true的位数进行stance_mask索引
         reward = torch.where(contact == stance_mask, 1, -0.3)
         return torch.mean(reward, dim=1)
 
-    def _reward_orientation(self):
+    def _reward_orientation(self):                                                                              # 鼓励机器人保持平坦的基础姿态，惩罚偏离水平姿态的情况。
         """
-        Calculates the reward for maintaining a flat base orientation. It penalizes deviation 
+        Calculates the reward for maintaining a flat base orientation. It penalizes deviation(偏差) 
         from the desired base orientation using the base euler angles and the projected gravity vector.
         """
-        quat_mismatch = torch.exp(-torch.sum(torch.abs(self.base_euler_xyz[:, :2]), dim=1) * 10)
-        orientation = torch.exp(-torch.norm(self.projected_gravity[:, :2], dim=1) * 20)
+        quat_mismatch = torch.exp(-torch.sum(torch.abs(self.base_euler_xyz[:, :2]), dim=1) * 10)                # 惩罚基坐标roll和pitch的偏移，指数衰减函数，偏差越大奖励越小
+        orientation = torch.exp(-torch.norm(self.projected_gravity[:, :2], dim=1) * 20)                         # self.projected_gravity[:, :2]：重力向量在水平面上的投影分量
         return (quat_mismatch + orientation) / 2.
 
-    def _reward_feet_contact_forces(self):
+    def _reward_feet_contact_forces(self):                                                                      # 惩罚脚部接触力超过最大允许值的情况，鼓励机器人控制脚部与地面的接触力在合理范围内。
         """
         Calculates the reward for keeping contact forces within a specified range. Penalizes
         high contact forces on the feet.
         """
         return torch.sum((torch.norm(self.contact_forces[:, self.feet_indices, :], dim=-1) - self.cfg.rewards.max_contact_force).clip(0, 400), dim=1)
 
-    def _reward_default_joint_pos(self):
+    def _reward_default_joint_pos(self):                                                                        # 鼓励机器人保持关节位置接近默认位置，特别关注对偏航(yaw)和滚动(roll)方向的偏差惩罚
         """
         Calculates the reward for keeping joint positions close to default positions, with a focus 
         on penalizing deviation in yaw and roll directions. Excludes yaw and roll from the main penalty.
         """
-        joint_diff = self.dof_pos - self.default_joint_pd_target
-        left_yaw_roll = joint_diff[:, [0,1,5]]
+        joint_diff = self.dof_pos - self.default_joint_pd_target                                                # 计算当前关节位置与默认目标位置的差值。
+        left_yaw_roll = joint_diff[:, [0,1,5]]                                                                  # 定义中和x、z轴相关的关节角度
         right_yaw_roll = joint_diff[:, [6,7,11]]
         yaw_roll = torch.norm(left_yaw_roll, dim=1) + torch.norm(right_yaw_roll, dim=1)
-        yaw_roll = torch.clamp(yaw_roll - 0.1, 0, 50)
-        return torch.exp(-yaw_roll * 100) - 0.01 * torch.norm(joint_diff, dim=1)
+        yaw_roll = torch.clamp(yaw_roll - 0.1, 0, 50)                                                           # 左右两腿相加，并限幅
+        return torch.exp(-yaw_roll * 100) - 0.01 * torch.norm(joint_diff, dim=1)                                # 第一部分：对偏航滚动偏差进行强烈惩罚。第二部分：对所有关节的总体偏差进行轻微惩罚
 
-    def _reward_base_height(self):
+    def _reward_base_height(self):                                                                              # 鼓励机器人保持合适的基座高度
         """
         Calculates the reward based on the robot's base height. Penalizes deviation from a target base height.
         The reward is computed based on the height difference between the robot's base and the average height 
         of its feet when they are in contact with the ground.
         """
-        stance_mask = self._get_stance_mask()
-        measured_heights = torch.sum(
+        stance_mask = self._get_stance_mask()                                                                   # 获取脚部接触地面的掩码（哪些脚当前接触地面）
+        measured_heights = torch.sum(                                                                           # 计算接触地面的脚的平均高度
             self.rigid_state[:, self.feet_indices, 2] * stance_mask, dim=1) / torch.sum(stance_mask, dim=1)
-        base_height = self.root_states[:, 2] - (measured_heights - self.cfg.rewards.feet_to_ankle_distance)
-        return torch.exp(-torch.abs(base_height - self.cfg.rewards.base_height_target) * 100)
+        # self.rigid_state[:, self.feet_indices, 2]: 获取所有脚部的z坐标（高度）,  * stance_mask: 只有接触地面的脚的高度才被计入，未接触的脚高度变为0， 得出的值是接触地面脚的平均高度
 
-    def _reward_base_acc(self):
+        base_height = self.root_states[:, 2] - (measured_heights - self.cfg.rewards.feet_to_ankle_distance)     # self.root_states[:, 2]获取所有agnet的高度值，即z坐标
+        return torch.exp(-torch.abs(base_height - self.cfg.rewards.base_height_target) * 100)                   # 指数函数所有值都是正的，将奖励值限制在，负的指数函数，可以使得奖励值随着差值的增加而减少
+
+    def _reward_base_acc(self):                                                                                 # 基于基座加速度计算奖励。惩罚机器人基座的高加速度，鼓励更平滑的运动。
         """
         Computes the reward based on the base's acceleration. Penalizes high accelerations of the robot's base,
         encouraging smoother motion.
         """
-        root_acc = self.last_root_vel - self.root_states[:, 7:13]
-        rew = torch.exp(-torch.norm(root_acc, dim=1) * 3)
+        root_acc = self.last_root_vel - self.root_states[:, 7:13]                                               # self.last_root_vel: 上一时间步的基座速度，self.root_states[:, 7:13]: 当前时间步的基座速度
+        # root_states 7-9 线速度， 10-12 角速度    0-2 位置 3-6 四元数 
+        rew = torch.exp(-torch.norm(root_acc, dim=1) * 3)                                                       # 这里为什么是六维的数据求范数？其实意义不重要，应该是所有方向的速度，不论是角速度还是线速度，都要小
         return rew
 
 
-    def _reward_vel_mismatch_exp(self):
+    def _reward_vel_mismatch_exp(self):                                                                         # 鼓励机器人保持稳定的速度，希望z速度，以及xz的角速度越小越好
         """
         Computes a reward based on the mismatch in the robot's linear and angular velocities. 
         Encourages the robot to maintain a stable velocity by penalizing large deviations.
         """
-        lin_mismatch = torch.exp(-torch.square(self.base_lin_vel[:, 2]) * 10)
-        ang_mismatch = torch.exp(-torch.norm(self.base_ang_vel[:, :2], dim=1) * 5.)
+        lin_mismatch = torch.exp(-torch.square(self.base_lin_vel[:, 2]) * 10)                                   # 计算的是基座线速度z方
+        ang_mismatch = torch.exp(-torch.norm(self.base_ang_vel[:, :2], dim=1) * 5.)                             # 角速度在xz平面，越小越好
 
         c_update = (lin_mismatch + ang_mismatch) / 2.
 
         return c_update
 
-    def _reward_track_vel_hard(self):
+    def _reward_track_vel_hard(self):                                                                           # 跟踪期望速度的奖励，它结合了正向激励和负向惩罚的双重机制。
         """
         Calculates a reward for accurately tracking both linear and angular velocity commands.
         Penalizes deviations from specified linear and angular velocity targets.
@@ -724,23 +727,23 @@ class Elf2DHStandEnv(LeggedRobot):
         r = (lin_vel_error_exp + ang_vel_error_exp) / 2. - linear_error
         return r
     
-    def _reward_tracking_lin_vel(self):
+    def _reward_tracking_lin_vel(self):                                                                         # 计算机器人跟踪线性速度命令的奖励，根据命令的类型（站立或移动）采用不同的奖励计算策略。
         """
         Tracks linear velocity commands along the xy axes. 
         Calculates a reward based on how closely the robot's linear velocity matches the commanded values.
         """
-        stand_command = (torch.norm(self.commands[:, :3], dim=1) <= self.cfg.commands.stand_com_threshold)
+        stand_command = (torch.norm(self.commands[:, :3], dim=1) <= self.cfg.commands.stand_com_threshold)      # 识别是否处于站立模式
         lin_vel_error_square = torch.sum(torch.square(
-            self.commands[:, :2] - self.base_lin_vel[:, :2]), dim=1)
+            self.commands[:, :2] - self.base_lin_vel[:, :2]), dim=1)                                            # 三维速度的误差
         lin_vel_error_abs = torch.sum(torch.abs(
-            self.commands[:, :2] - self.base_lin_vel[:, :2]), dim=1)
+            self.commands[:, :2] - self.base_lin_vel[:, :2]), dim=1)                                            # 各方向的速度误差
         r_square = torch.exp(-lin_vel_error_square * self.cfg.rewards.tracking_sigma)
         r_abs = torch.exp(-lin_vel_error_abs * self.cfg.rewards.tracking_sigma * 2)
-        r = torch.where(stand_command, r_abs, r_square)
+        r = torch.where(stand_command, r_abs, r_square)                                                         # 站立时，希望稳定，使用abs；移动时，希望追踪速度，使用square
 
         return r
 
-    def _reward_tracking_ang_vel(self):
+    def _reward_tracking_ang_vel(self):                                                                         # 与上个函数类似，追踪角速度
         """
         Tracks angular velocity commands for yaw rotation.
         Computes a reward based on how closely the robot's angular velocity matches the commanded yaw values.
@@ -756,7 +759,7 @@ class Elf2DHStandEnv(LeggedRobot):
 
         return r 
     
-    def _reward_feet_clearance(self):
+    def _reward_feet_clearance(self):                                                                           # 计算基于脚部离地高度的奖励，主要目的是鼓励机器人在步态摆动相时适当抬脚。
         """
         Calculates reward based on the clearance of the swing leg from the ground during movement.
         Encourages appropriate lift of the feet during the swing phase of the gait.
@@ -765,61 +768,63 @@ class Elf2DHStandEnv(LeggedRobot):
         contact = self.contact_forces[:, self.feet_indices, 2] > 5.
 
         # Get the z-position of the feet and compute the change in z-position
-        feet_z = self.rigid_state[:, self.feet_indices, 2] - self.cfg.rewards.feet_to_ankle_distance
-        delta_z = feet_z - self.last_feet_z
-        self.feet_height += delta_z
+        feet_z = self.rigid_state[:, self.feet_indices, 2] - self.cfg.rewards.feet_to_ankle_distance            # 获得脚步高度，减去脚到脚踝的距离
+        delta_z = feet_z - self.last_feet_z                                                                     # 计算高度变化量
+        self.feet_height += delta_z                                                                             # 从接触后开始计算，计算脚部高度
         self.last_feet_z = feet_z
 
         # Compute swing mask
-        swing_mask = 1 - self._get_stance_mask()
+        swing_mask = 1 - self._get_stance_mask()                                                                # 1减去站立的脚，接触地面的脚为0,离地的脚为1
 
         # feet height should larger than target feet height at the peak
         rew_pos = (self.feet_height > self.cfg.rewards.target_feet_height) * (self.feet_height < self.cfg.rewards.target_feet_height_max)
-        rew_pos = torch.sum(rew_pos * swing_mask, dim=1)
-        self.feet_height *= ~contact
+                                                                                                                # 检查是否在要求的高度范围之内
+        rew_pos = torch.sum(rew_pos * swing_mask, dim=1)                                                        # 只有离地的脚 才计算
+        self.feet_height *= ~contact                                                                            # 基础地面时 重置高度为0
         return rew_pos
 
-    def _reward_low_speed(self):
+    def _reward_low_speed(self):                                                                                # 根据机器人的速度与指令速度的相对关系来计算奖励，特别关注速度大小和方向是否匹配。
         """
         Rewards or penalizes the robot based on its speed relative to the commanded speed. 
         This function checks if the robot is moving too slow, too fast, or at the desired speed, 
         and if the movement direction matches the command.
         """
         # Calculate the absolute value of speed and command for comparison
-        absolute_speed = torch.abs(self.base_lin_vel[:, 0])
-        absolute_command = torch.abs(self.commands[:, 0])
+        absolute_speed = torch.abs(self.base_lin_vel[:, 0])                                                     # 均只提取x轴方向，即前进的方向
+        absolute_command = torch.abs(self.commands[:, 0])                                                       # 取绝对值，这里只关心大小，后面会对方向进行处理
 
         # Define speed criteria for desired range
         speed_too_low = absolute_speed < 0.5 * absolute_command
         speed_too_high = absolute_speed > 1.2 * absolute_command
-        speed_desired = ~(speed_too_low | speed_too_high)
+        speed_desired = ~(speed_too_low | speed_too_high)                                                       # 有一个为1 则为零（与运算：有一为一）
 
         # Check if the speed and command directions are mismatched
         sign_mismatch = torch.sign(
-            self.base_lin_vel[:, 0]) != torch.sign(self.commands[:, 0])
+            self.base_lin_vel[:, 0]) != torch.sign(self.commands[:, 0])                                         # 方向检查
 
         # Initialize reward tensor
-        reward = torch.zeros_like(self.base_lin_vel[:, 0])
+        reward = torch.zeros_like(self.base_lin_vel[:, 0])                                                      # 创建一个与输入张量具有相同形状和数据类型的全零张量。这里rewards是envs_num * 1的张量
 
         # Assign rewards based on conditions
         # Speed too low
-        reward[speed_too_low] = -1.0
+        # 使用布尔张量作为索引时，PyTorch会选择所有对应True位置的元素，后面所有的索引都是bool索引，eg：speed_too_low是一个envs_num * 1的张量
+        reward[speed_too_low] = -1.0                                                                            # 将所有speed_too_low的位数，奖励置为-1，以下同理
         # Speed too high
         reward[speed_too_high] = 0.
         # Speed within desired range
         reward[speed_desired] = 1.2
         # Sign mismatch has the highest priority
         reward[sign_mismatch] = -2.0
-        return reward * (self.commands[:, 0].abs() > 0.05)
+        return reward * (self.commands[:, 0].abs() > 0.05)                                                      # rewards是一个envs_num * 1的张量，只有当命令速度的绝对值大于0.05时，才保留reward的值，否则奖励为0。
     
-    def _reward_torques(self):
+    def _reward_torques(self):                                                                                  # 惩罚机器人关节使用高扭矩，从而鼓励高效的运动。
         """
         Penalizes the use of high torques in the robot's joints. Encourages efficient movement by minimizing
         the necessary force exerted by the motors.
         """
-        return torch.sum(torch.square(self.torques), dim=1)
+        return torch.sum(torch.square(self.torques), dim=1)                                                     # 每个关节的扭矩平方和
     
-    def _reward_ankle_torques(self):
+    def _reward_ankle_torques(self):                                                                            # 专门惩罚脚踝关节的高扭矩
         """
         Penalizes the use of high torques in the robot's joints. Encourages efficient movement by minimizing
         the necessary force exerted by the motors.
@@ -827,73 +832,85 @@ class Elf2DHStandEnv(LeggedRobot):
         ankle_idx = [4,5,10,11]
         return torch.sum(torch.square(self.torques[:,ankle_idx]), dim=1)
     
-    def _reward_feet_rotation(self):
-        feet_euler_xyz = self.feet_euler_xyz
+    def _reward_feet_rotation(self):                                                                            # 计算基于脚部旋转角度的奖励值，目的是鼓励机器人保持脚部稳定（减少旋转）。
+        feet_euler_xyz = self.feet_euler_xyz                                                                    # 获取脚部的欧拉角数据
         rotation = torch.sum(torch.square(feet_euler_xyz[:,:,:2]),dim=[1,2])
+        # feet_euler_xyz[:,:,:2]：只取前两个维度（x和y轴的角度），忽略z轴旋转
+        # torch.square()：对角度值求平方，放大较大角度的影响
+        # torch.sum(..., dim=[1,2])：对所有脚部和两个角度维度求和
+
         # rotation = torch.sum(torch.square(feet_euler_xyz[:,:,1]),dim=1)
         r = torch.exp(-rotation*15)
         return r
 
-    def _reward_dof_vel(self):
+    def _reward_dof_vel(self):                                                                                  # 基于关节角速度的惩罚项，目的是鼓励机器人进行更平滑、更受控的运动。
         """
         Penalizes high velocities at the degrees of freedom (DOF) of the robot. This encourages smoother and 
         more controlled movements.
         """
         return torch.sum(torch.square(self.dof_vel), dim=1)
     
-    def _reward_dof_acc(self):
+    def _reward_dof_acc(self):                                                                                  # 基于关节加速度的惩罚项，目的是鼓励机器人进行更平滑、更稳定的运动，减少机械部件的磨损。
         """
         Penalizes high accelerations at the robot's degrees of freedom (DOF). This is important for ensuring
         smooth and stable motion, reducing wear on the robot's mechanical parts.
         """
         return torch.sum(torch.square((self.last_dof_vel - self.dof_vel) / self.dt), dim=1)
     
-    def _reward_collision(self):
+    def _reward_collision(self):                                                                                # 专门用于惩罚机器人与环境的不必要碰撞。
         """
         Penalizes collisions of the robot with the environment, specifically focusing on selected body parts.
         This encourages the robot to avoid undesired contact with objects or surfaces.
         """
         return torch.sum(1.*(torch.norm(self.contact_forces[:, self.penalised_contact_indices, :], dim=-1) > 0.1), dim=1)
+        # self.penalised_contact_indices：指定哪些身体部位的接触需要被惩罚
     
-    def _reward_action_smoothness(self):
+    def _reward_action_smoothness(self):                                                                        # 专门用于鼓励机器人动作的平滑性。
         """
         Encourages smoothness in the robot's actions by penalizing large differences between consecutive actions.
         This is important for achieving fluid motion and reducing mechanical stress.
         """
         term_1 = torch.sum(torch.square(
-            self.last_actions - self.actions), dim=1)
+            self.last_actions - self.actions), dim=1)                                                           # 惩罚动作的"速度"（变化率），鼓励相邻时间步之间的动作变化平缓
         term_2 = torch.sum(torch.square(
-            self.actions + self.last_last_actions - 2 * self.last_actions), dim=1)
-        term_3 = 0.05 * torch.sum(torch.abs(self.actions), dim=1)
+            self.actions + self.last_last_actions - 2 * self.last_actions), dim=1)                              # (aₜ - aₜ₋₁) - (aₜ₋₁ - aₜ₋₂) = aₜ + aₜ₋₂ - 2aₜ₋₁：加速度
+        term_3 = 0.05 * torch.sum(torch.abs(self.actions), dim=1)                                               # 惩罚动作的绝对大小
         return term_1 + term_2 + term_3
     
-    def _reward_termination(self):
+    def _reward_termination(self):                                                                              # 终止奖励/惩罚函数，用于处理强化学习环境中episode结束时的特殊情况。
         # Terminal reward / penalty
         return self.reset_buf * ~self.time_out_buf
+        # self.reset_buf（重置缓冲区），True 表示该环境需要重置（episode结束）；self.time_out_buf（超时缓冲区），True 表示episode因超时而结束。
+        # 当且仅当 reset_buf 为 True 且 time_out_buf 为 False 时返回 True
     
-    def _reward_stand_still(self):
+    def _reward_stand_still(self):                                                                              # 鼓励机器人在接收到"站立静止"命令时保持不动。
         # penalize motion at zero commands
         stand_command = (torch.norm(self.commands[:, :3], dim=1) <= self.cfg.commands.stand_com_threshold)
         r = torch.exp(-torch.sum(torch.square(self.dof_pos - self.default_dof_pos), dim=1))
         r = torch.where(stand_command, r.clone(),
-                        torch.zeros_like(r))
+                        torch.zeros_like(r))                                                                    # 只有在检测到站立命令时，才应用姿势保持奖励，当没有站立命令时，奖励为零（不鼓励也不惩罚）
         return r
     
-    def _reward_feet_stumble(self):
+    def _reward_feet_stumble(self):                                                                             # 惩罚脚部绊倒或撞击垂直表面的情况。
         # Penalize feet hitting vertical surfaces
         return torch.any(torch.norm(self.contact_forces[:, self.feet_indices, :2], dim=2) >\
              5 *torch.abs(self.contact_forces[:, self.feet_indices, 2]), dim=1)
+        # torch.norm(self.contact_forces[:, self.feet_indices, :2], dim=2)：计算脚部接触力的水平分量（x和y轴）的模，这代表了脚部受到的水平方向的力
+        # torch.abs(self.contact_forces[:, self.feet_indices, 2]), dim=1):获取脚部接触力的垂直分量（z轴）的绝对值,这代表了脚部受到的垂直方向的力
+        # 如果水平力大于垂直力的5倍，认为发生了绊倒
+        # torch.any(..., dim=1):检查每个环境实例中是否有任何一只脚满足绊倒条件,返回一个布尔张量，形状为 [batch_size]
 
-    def _reward_dof_pos_limits(self):
+    def _reward_dof_pos_limits(self):                                                                           # 惩罚关节位置接近或超出其运动范围限制的情况
         # Penalize dof positions too close to the limit
-        out_of_limits = -(self.dof_pos - self.dof_pos_limits[:, 0]).clip(max=0.) # lower limit
-        out_of_limits += (self.dof_pos - self.dof_pos_limits[:, 1]).clip(min=0.)
-        return torch.sum(out_of_limits, dim=1)
+        out_of_limits = -(self.dof_pos - self.dof_pos_limits[:, 0]).clip(max=0.) # lower limit                    (self.dof_pos - self.dof_pos_limits[:, 0])：计算关节位置与下限的差值，只保留负值（表示低于下限），取负号，使违规值为正数（便于后续求和）
+        out_of_limits += (self.dof_pos - self.dof_pos_limits[:, 1]).clip(min=0.)                                # (self.dof_pos - self.dof_pos_limits[:, 1])：计算关节位置与上限的差值，将负值设为0，只保留正值（表示超过上限）
+        return torch.sum(out_of_limits, dim=1)                                                                  # 对每个环境实例中所有关节的违规值求和，返回形状为 [batch_size] 的张量
 
-    def _reward_dof_vel_limits(self):
+    def _reward_dof_vel_limits(self):                                                                           # 惩罚关节速度接近或超过其速度限制的情况
         # Penalize dof velocities too close to the limit
         # clip to max error = 1 rad/s per joint to avoid huge penalties
         return torch.sum((torch.abs(self.dof_vel) - self.dof_vel_limits*self.cfg.rewards.soft_dof_vel_limit).clip(min=0., max=1.), dim=1)
+        # 将硬速度限制乘以一个软限制系数（如0.8），这样可以在达到物理限制之前就开始惩罚
 
     def _reward_dof_torque_limits(self):
         # penalize torques too close to the limit
