@@ -28,15 +28,17 @@
 #### Train:
 ```python scripts/train.py --task=elf2_dh_stand --run_name=<run_name> --headless```
 ```python scripts/train.py --task=elf3_dh_stand --run_name=<run_name> --headless```
-- 训练好的模型会存`/log/<experiment_name>/exported_data/<date_time><run_name>/model_<iteration>.pt` 其中 `<experiment_name>` 在config文件中定义.
+- 训练好的模型会存`logs/<experiment_name>/exported_data/<date_time><run_name>/model_<iteration>.pt` 其中 `<experiment_name>` 在config文件中定义.
 ![](doc/train.gif)
 
 使用tensorboard查看训练过程：
-```tensorboard --logdir=<模型文件存放地址>```
+```tensorboard --logdir=logs/<experiment_name>/exported_data/<date_time><run_name>```
+例如：
+```tensorboard --logdir=logs/elf3_dh_stand/exported_data/2026-05-23_22-17-12init```
 
 #### Play:
 ```python scripts/play.py --task=elf2_dh_stand --load_run=<date_time><run_name>```
-```python scripts/play.py --task=elf2_dh_stand --load_run=```
+```python scripts/play.py --task=elf3_dh_stand --load_run=```
 ![](doc/play.gif)
 
 #### 生成jit模型:
@@ -72,6 +74,9 @@
 使用mujoco来进行sim2sim验证：
   ```
   python scripts/sim2sim.py --task=x1_dh_stand --load_model /path/to/exported_policies/
+  ‵‵‵
+  ```
+  python scripts/sim2sim.py --task=elf3_dh_stand --load_model
   ```
 ![](doc/mujoco.gif)
 
@@ -109,6 +114,5 @@
 > * [GitHub - leggedrobotics/legged_gym: Isaac Gym Environments for Legged Robots](https://github.com/leggedrobotics/legged_gym)
 > * [GitHub - leggedrobotics/rsl_rl: Fast and simple implementation of RL algorithms, designed to run fully on GPU.](https://github.com/leggedrobotics/rsl_rl)
 > * [GitHub - roboterax/humanoid-gym: Humanoid-Gym: Reinforcement Learning for Humanoid Robot with Zero-Shot Sim2Real Transfer https://arxiv.org/abs/2404.05695](https://github.com/roboterax/humanoid-gym)
-
 
 

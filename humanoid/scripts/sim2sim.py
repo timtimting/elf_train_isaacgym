@@ -46,10 +46,17 @@ import os
 import time
 
 x_vel_cmd, y_vel_cmd, yaw_vel_cmd = 0.0, 0.0, 0.0
-joystick_use = True
 joystick_opened = False
+exit_flag = False
+joystick = None
+joystick_thread = None
 
-if joystick_use:
+def start_joystick_listener(joystick_use):
+    global joystick_opened, joystick, joystick_thread, exit_flag
+
+    if not joystick_use:
+        return
+
     pygame.init()
     try:
         # get joystick
@@ -63,8 +70,7 @@ if joystick_use:
 
     def handle_joystick_input():
         global exit_flag, x_vel_cmd, y_vel_cmd, yaw_vel_cmd, head_vel_cmd
-        
-        
+
         while not exit_flag:
             # get joystick input
             pygame.event.get()
@@ -74,8 +80,9 @@ if joystick_use:
             yaw_vel_cmd = -joystick.get_axis(3) * 1
             pygame.time.delay(100)
 
-    if joystick_opened and joystick_use:
+    if joystick_opened:
         joystick_thread = Thread(target=handle_joystick_input)
+        joystick_thread.daemon = True
         joystick_thread.start()
 
 class cmd:
@@ -214,6 +221,14 @@ def _sim2sim_tau_limits(env_cfg, joint_names):
         return 500. * np.ones(len(joint_names), dtype=np.double)
     return _gain_array(torque_limits, joint_names, len(joint_names)) * env_cfg.safety.torque_limit
 
+
+def _sim2sim_joint_angles(env_cfg, joint_names):
+    sim2sim_cfg = getattr(env_cfg, "sim2sim", None)
+    joint_angles = getattr(sim2sim_cfg, "locked_joint_angles", None) if sim2sim_cfg is not None else None
+    if joint_angles is None:
+        return None
+    return np.array([joint_angles.get(joint_name, 0.0) for joint_name in joint_names], dtype=np.double)
+
 def _actuator_ctrl_limits(model, actuator_indices, fallback):
     limits = fallback.copy()
     ctrl_limited = model.actuator_ctrllimited[actuator_indices].astype(bool)
@@ -221,6 +236,26 @@ def _actuator_ctrl_limits(model, actuator_indices, fallback):
         ctrl_ranges = np.abs(model.actuator_ctrlrange[actuator_indices[ctrl_limited]])
         limits[ctrl_limited] = np.minimum(limits[ctrl_limited], np.min(ctrl_ranges, axis=1))
     return limits
+
+
+def _joint_position_limits(model, qpos_indices, margin):
+    limited = model.jnt_limited.astype(bool)
+    lower = np.full(len(qpos_indices), -np.inf, dtype=np.double)
+    upper = np.full(len(qpos_indices), np.inf, dtype=np.double)
+
+    for i, qpos_index in enumerate(qpos_indices):
+        joint_ids = np.where(model.jnt_qposadr == qpos_index)[0]
+        if len(joint_ids) == 0:
+            continue
+        joint_id = int(joint_ids[0])
+        if not limited[joint_id]:
+            continue
+        lower[i], upper[i] = model.jnt_range[joint_id]
+
+    finite = np.isfinite(lower) & np.isfinite(upper)
+    lower[finite] += margin
+    upper[finite] -= margin
+    return lower, upper
 
 
 def run_mujoco(policy, cfg, env_cfg):
@@ -241,25 +276,66 @@ def run_mujoco(policy, cfg, env_cfg):
     model.opt.timestep = cfg.sim_config.dt
     # model data
     data = mujoco.MjData(model)
+    if cfg.sim_config.init_base_z is not None:
+        data.qpos[2] = cfg.sim_config.init_base_z
     controlled_joint_names = cfg.robot_config.joint_names
     qpos_indices, qvel_indices, actuator_indices = _get_control_indices(model, controlled_joint_names)
     tau_limit = _actuator_ctrl_limits(model, actuator_indices, cfg.robot_config.tau_limit)
+    joint_lower, joint_upper = _joint_position_limits(model, qpos_indices, cfg.sim_config.joint_limit_margin)
     data.qpos[qpos_indices] = cfg.robot_config.default_dof_pos
 
-    locked_joint_names = cfg.robot_config.locked_joint_names
+    hard_locked_joint_names = cfg.robot_config.hard_locked_joint_names
+    if hard_locked_joint_names:
+        hard_locked_qpos_indices, hard_locked_qvel_indices = _get_joint_state_indices(model, hard_locked_joint_names)
+        hard_locked_qpos = cfg.robot_config.hard_locked_dof_pos
+        if hard_locked_qpos is None:
+            hard_locked_qpos = data.qpos[hard_locked_qpos_indices].copy()
+        data.qpos[hard_locked_qpos_indices] = hard_locked_qpos
+        data.qvel[hard_locked_qvel_indices] = 0.
+        print("Hard lock joints:", hard_locked_joint_names)
+        print("Hard lock positions:", hard_locked_qpos)
+    else:
+        hard_locked_qpos_indices = np.array([], dtype=np.int32)
+        hard_locked_qvel_indices = np.array([], dtype=np.int32)
+        hard_locked_qpos = np.array([], dtype=np.double)
+
+    hard_locked_joint_set = set(hard_locked_joint_names)
+    locked_joint_names = [
+        joint_name
+        for joint_name in cfg.robot_config.locked_joint_names
+        if joint_name not in hard_locked_joint_set
+    ]
+    if cfg.sim_config.passive_lock_mode == "none":
+        locked_joint_names = []
     if locked_joint_names:
         locked_qpos_indices, locked_qvel_indices = _get_joint_state_indices(model, locked_joint_names)
-        locked_qpos = data.qpos[locked_qpos_indices].copy()
+        locked_qpos = cfg.robot_config.locked_dof_pos
+        if locked_qpos is None:
+            locked_qpos = data.qpos[locked_qpos_indices].copy()
+        data.qpos[locked_qpos_indices] = locked_qpos
         print("Lock passive joints:", locked_joint_names)
+        print("Passive joint positions:", locked_qpos)
+        if cfg.sim_config.passive_lock_mode == "pd":
+            _, _, locked_actuator_indices = _get_control_indices(model, locked_joint_names)
+            locked_tau_limit = _actuator_ctrl_limits(
+                model,
+                locked_actuator_indices,
+                cfg.robot_config.locked_tau_limit,
+            )
+        else:
+            locked_actuator_indices = np.array([], dtype=np.int32)
+            locked_tau_limit = np.array([], dtype=np.double)
     else:
         locked_qpos_indices = np.array([], dtype=np.int32)
         locked_qvel_indices = np.array([], dtype=np.int32)
         locked_qpos = np.array([], dtype=np.double)
+        locked_actuator_indices = np.array([], dtype=np.int32)
+        locked_tau_limit = np.array([], dtype=np.double)
 
     print("Control joints:", controlled_joint_names)
 
 
-    mujoco.mj_step(model, data)
+    mujoco.mj_forward(model, data)
     viewer = mujoco_viewer.MujocoViewer(model, data)
     target_q = np.zeros((env_cfg.env.num_actions), dtype=np.double)
     action = np.zeros((env_cfg.env.num_actions), dtype=np.double)
@@ -269,6 +345,7 @@ def run_mujoco(policy, cfg, env_cfg):
         hist_obs.append(np.zeros([1, env_cfg.env.num_single_obs], dtype=np.double))
 
     count_lowlevel = 1
+    count_policy = 0
     logger = Logger(cfg.sim_config.dt)
     
     stop_state_log = 40000
@@ -276,7 +353,20 @@ def run_mujoco(policy, cfg, env_cfg):
     np.set_printoptions(formatter={'float': '{:0.4f}'.format})
 
     for _ in range(int(cfg.sim_config.sim_duration / cfg.sim_config.dt)):
-        if locked_joint_names:
+        sim_time = _ * cfg.sim_config.dt
+        if cfg.sim_config.command_ramp_time > 0.:
+            command_ramp_scale = min(1.0, sim_time / cfg.sim_config.command_ramp_time)
+        else:
+            command_ramp_scale = 1.0
+        command_x = x_vel_cmd * command_ramp_scale
+        command_y = y_vel_cmd * command_ramp_scale
+        command_yaw = yaw_vel_cmd * command_ramp_scale
+
+        if hard_locked_joint_names:
+            data.qpos[hard_locked_qpos_indices] = hard_locked_qpos
+            data.qvel[hard_locked_qvel_indices] = 0.
+
+        if locked_joint_names and cfg.sim_config.passive_lock_mode == "reset":
             data.qpos[locked_qpos_indices] = locked_qpos
             data.qvel[locked_qvel_indices] = 0.
 
@@ -292,7 +382,7 @@ def run_mujoco(policy, cfg, env_cfg):
         if count_lowlevel % cfg.sim_config.decimation == 0:
             ####### for stand only #######
             if hasattr(env_cfg.commands,"sw_switch"):
-                vel_norm = np.sqrt(x_vel_cmd**2 + y_vel_cmd**2 + yaw_vel_cmd**2)
+                vel_norm = np.sqrt(command_x**2 + command_y**2 + command_yaw**2)
                 if env_cfg.commands.sw_switch and vel_norm <= env_cfg.commands.stand_com_threshold:
                     count_lowlevel = 0
                     
@@ -303,13 +393,13 @@ def run_mujoco(policy, cfg, env_cfg):
             if env_cfg.env.num_commands == 5:
                 obs[0, 0] = math.sin(2 * math.pi * count_lowlevel * cfg.sim_config.dt  / env_cfg.rewards.cycle_time)
                 obs[0, 1] = math.cos(2 * math.pi * count_lowlevel * cfg.sim_config.dt  / env_cfg.rewards.cycle_time)
-                obs[0, 2] = x_vel_cmd * env_cfg.normalization.obs_scales.lin_vel
-                obs[0, 3] = y_vel_cmd * env_cfg.normalization.obs_scales.lin_vel
-                obs[0, 4] = yaw_vel_cmd * env_cfg.normalization.obs_scales.ang_vel
+                obs[0, 2] = command_x * env_cfg.normalization.obs_scales.lin_vel
+                obs[0, 3] = command_y * env_cfg.normalization.obs_scales.lin_vel
+                obs[0, 4] = command_yaw * env_cfg.normalization.obs_scales.ang_vel
             if env_cfg.env.num_commands == 3:
-                obs[0, 0] = x_vel_cmd * env_cfg.normalization.obs_scales.lin_vel
-                obs[0, 1] = y_vel_cmd * env_cfg.normalization.obs_scales.lin_vel
-                obs[0, 2] = yaw_vel_cmd * env_cfg.normalization.obs_scales.ang_vel
+                obs[0, 0] = command_x * env_cfg.normalization.obs_scales.lin_vel
+                obs[0, 1] = command_y * env_cfg.normalization.obs_scales.lin_vel
+                obs[0, 2] = command_yaw * env_cfg.normalization.obs_scales.ang_vel
             obs[0, env_cfg.env.num_commands:env_cfg.env.num_commands+env_cfg.env.num_actions] = (q - cfg.robot_config.default_dof_pos) * env_cfg.normalization.obs_scales.dof_pos
             obs[0, env_cfg.env.num_commands+env_cfg.env.num_actions:env_cfg.env.num_commands+2*env_cfg.env.num_actions] = dq * env_cfg.normalization.obs_scales.dof_vel
             obs[0, env_cfg.env.num_commands+2*env_cfg.env.num_actions:env_cfg.env.num_commands+3*env_cfg.env.num_actions] = action
@@ -318,24 +408,60 @@ def run_mujoco(policy, cfg, env_cfg):
             
             ####### for stand only #######
             if env_cfg.env.add_stand_bool:
-                vel_norm = np.sqrt(x_vel_cmd**2 + y_vel_cmd**2 + yaw_vel_cmd**2)
+                vel_norm = np.sqrt(command_x**2 + command_y**2 + command_yaw**2)
                 stand_command = (vel_norm <= env_cfg.commands.stand_com_threshold)
                 obs[0, -1] = stand_command
             
-            print(x_vel_cmd, y_vel_cmd, yaw_vel_cmd)
-
             obs = np.clip(obs, -env_cfg.normalization.clip_observations, env_cfg.normalization.clip_observations)
 
-            hist_obs.append(obs)
-            hist_obs.popleft()
+            if count_policy == 0 and cfg.sim_config.warm_start_history:
+                hist_obs.clear()
+                for _ in range(env_cfg.env.frame_stack):
+                    hist_obs.append(obs.copy())
+            else:
+                hist_obs.append(obs)
+                hist_obs.popleft()
 
             policy_input = np.zeros([1, env_cfg.env.num_observations], dtype=np.float32)
             for i in range(env_cfg.env.frame_stack):
                 policy_input[0, i * env_cfg.env.num_single_obs : (i + 1) * env_cfg.env.num_single_obs] = hist_obs[i][0, :]
             
-            action[:] = policy(torch.tensor(policy_input))[0].detach().numpy()
-            action = np.clip(action, -env_cfg.normalization.clip_actions, env_cfg.normalization.clip_actions)
+            command_norm = np.sqrt(command_x**2 + command_y**2 + command_yaw**2)
+            stand_hold = (
+                cfg.sim_config.hold_stand_command
+                and command_norm <= cfg.sim_config.stand_hold_threshold
+            )
+            if cfg.sim_config.hold_default or stand_hold:
+                raw_action = np.zeros((env_cfg.env.num_actions), dtype=np.float32)
+            else:
+                raw_action = policy(torch.tensor(policy_input))[0].detach().numpy()
+            action = np.clip(raw_action, -env_cfg.normalization.clip_actions, env_cfg.normalization.clip_actions)
+            if cfg.sim_config.action_clip > 0.:
+                action = np.clip(action, -cfg.sim_config.action_clip, cfg.sim_config.action_clip)
             target_q = action * env_cfg.control.action_scale
+            if cfg.sim_config.clip_target_to_joint_limits:
+                dof_pos_target = np.clip(
+                    target_q + cfg.robot_config.default_dof_pos,
+                    joint_lower,
+                    joint_upper,
+                )
+                target_q = dof_pos_target - cfg.robot_config.default_dof_pos
+                action = target_q / env_cfg.control.action_scale
+            count_policy += 1
+
+            if cfg.sim_config.debug_interval > 0 and count_policy % cfg.sim_config.debug_interval == 0:
+                print(
+                    "cmd=",
+                    np.array([command_x, command_y, command_yaw]),
+                    "raw_action=",
+                    raw_action,
+                    "action=",
+                    action,
+                    "target_q=",
+                    target_q,
+                    "stand_hold=",
+                    stand_hold,
+                )
 
         target_dq = np.zeros((env_cfg.env.num_actions), dtype=np.double)
         # Generate PD control
@@ -345,9 +471,23 @@ def run_mujoco(policy, cfg, env_cfg):
         
         data.ctrl[:] = 0.
         data.ctrl[actuator_indices] = tau
+        if locked_joint_names and cfg.sim_config.passive_lock_mode == "pd":
+            locked_tau = (
+                (locked_qpos - data.qpos[locked_qpos_indices]) * cfg.robot_config.locked_kps
+                - data.qvel[locked_qvel_indices] * cfg.robot_config.locked_kds
+            )
+            data.ctrl[locked_actuator_indices] = np.clip(
+                locked_tau,
+                -locked_tau_limit,
+                locked_tau_limit,
+            )
         applied_tau = data.actuator_force[actuator_indices]
 
         mujoco.mj_step(model, data)
+        if hard_locked_joint_names:
+            data.qpos[hard_locked_qpos_indices] = hard_locked_qpos
+            data.qvel[hard_locked_qvel_indices] = 0.
+            mujoco.mj_forward(model, data)
         viewer.render()
 
         count_lowlevel += 1
@@ -361,12 +501,12 @@ def run_mujoco(policy, cfg, env_cfg):
                     'foot_forcez_l': foot_force_z[0],
                     'foot_forcez_r': foot_force_z[1],
                     'base_vel_x': v[0],
-                    'command_x': x_vel_cmd,
+                    'command_x': command_x,
                     'base_vel_y': v[1],
-                    'command_y': y_vel_cmd,
+                    'command_y': command_y,
                     'base_vel_z': v[2],
                     'base_vel_yaw': omega[2],
-                    'command_yaw': yaw_vel_cmd,
+                    'command_yaw': command_yaw,
                     'dof_pos_target': dof_pos_target[idx],
                     'dof_pos': q[idx],
                     'dof_vel': dq[idx],
@@ -405,23 +545,86 @@ if __name__ == '__main__':
                         help='Name of the run to load when resume=True. If -1: will load the last run. Overrides config file if provided.')
     parser.add_argument('--task', type=str, required=True,
                         help='task name.')
+    parser.add_argument('--cmd-vx', type=float, default=0.0,
+                        help='Fixed forward velocity command. A non-zero fixed command disables joystick input.')
+    parser.add_argument('--cmd-vy', type=float, default=0.0,
+                        help='Fixed lateral velocity command. A non-zero fixed command disables joystick input.')
+    parser.add_argument('--cmd-yaw', type=float, default=0.0,
+                        help='Fixed yaw velocity command. A non-zero fixed command disables joystick input.')
+    parser.add_argument('--cmd-ramp-time', type=float, default=0.0,
+                        help='Ramp fixed velocity commands from zero to the requested value over this many seconds.')
+    parser.add_argument('--no-joystick', action='store_true',
+                        help='Disable joystick input and use the fixed command arguments.')
+    parser.add_argument('--debug-interval', type=int, default=50,
+                        help='Print cmd/action/target_q every N policy steps. Set 0 to disable.')
+    parser.add_argument('--action-clip', type=float, default=3.0,
+                        help='Deployment-only action clamp before converting to target joint positions. Set 0 to disable.')
+    parser.add_argument('--no-joint-limit-clip', action='store_true',
+                        help='Disable target joint-position clipping against MuJoCo joint limits.')
+    parser.add_argument('--joint-limit-margin', type=float, default=0.02,
+                        help='Safety margin in radians used when clipping target joint positions to MuJoCo joint limits.')
+    parser.add_argument('--sim-duration', type=float, default=100.0,
+                        help='Simulation duration in seconds.')
+    parser.add_argument('--zero-history', action='store_true',
+                        help='Keep the original zero-filled observation history at startup.')
+    parser.add_argument('--init-base-z', type=float,
+                        help='Override the initial floating-base z position in MuJoCo.')
+    parser.add_argument('--hold-default', action='store_true',
+                        help='Bypass the policy and send zero actions to hold the default joint pose.')
+    parser.add_argument('--hold-stand-command', action='store_true',
+                        help='Bypass the policy and send zero actions while the velocity command is within the stand threshold.')
+    parser.add_argument('--stand-hold-threshold', type=float,
+                        help='Command norm threshold for --hold-stand-command. Defaults to env_cfg.commands.stand_com_threshold.')
+    parser.add_argument('--passive-lock-mode', choices=('pd', 'reset', 'init', 'none'), default='pd',
+                        help='How to handle passive full-body joints: PD-servo them, reset every step, set only at init, or leave free.')
+    parser.add_argument('--pd-kp-scale', type=float, default=1.0,
+                        help='Deployment-only scale applied to controlled-joint position gains.')
+    parser.add_argument('--pd-kd-scale', type=float, default=1.0,
+                        help='Deployment-only scale applied to controlled-joint damping gains.')
+    parser.add_argument('--passive-pd-kp-scale', type=float, default=1.0,
+                        help='Deployment-only scale applied to passive lock position gains.')
+    parser.add_argument('--passive-pd-kd-scale', type=float, default=1.0,
+                        help='Deployment-only scale applied to passive lock damping gains.')
     args = parser.parse_args()
+
+    x_vel_cmd = args.cmd_vx
+    y_vel_cmd = args.cmd_vy
+    yaw_vel_cmd = args.cmd_yaw
+    fixed_command = any(abs(command) > 1e-9 for command in (x_vel_cmd, y_vel_cmd, yaw_vel_cmd))
+    start_joystick_listener((not args.no_joystick) and (not fixed_command))
+
     env_cfg, _ = task_registry.get_cfgs(name=args.task)
 
     class Sim2simCfg():
 
         class sim_config:
             mujoco_model_path = env_cfg.asset.xml_file.format(LEGGED_GYM_ROOT_DIR=LEGGED_GYM_ROOT_DIR)
-            sim_duration = 100.0
+            sim_duration = args.sim_duration
             dt = env_cfg.sim.dt
             decimation = env_cfg.control.decimation
+            command_ramp_time = args.cmd_ramp_time
+            debug_interval = args.debug_interval
+            action_clip = args.action_clip
+            clip_target_to_joint_limits = not args.no_joint_limit_clip
+            joint_limit_margin = args.joint_limit_margin
+            warm_start_history = not args.zero_history
+            init_base_z = args.init_base_z
+            hold_default = args.hold_default
+            hold_stand_command = args.hold_stand_command
+            stand_hold_threshold = (
+                args.stand_hold_threshold
+                if args.stand_hold_threshold is not None
+                else getattr(env_cfg.commands, "stand_com_threshold", 0.05)
+            )
+            passive_lock_mode = args.passive_lock_mode
 
         class robot_config:
             joint_names = _sim2sim_list(env_cfg, "joint_names", env_cfg.init_state.default_joint_angles.keys())
+            hard_locked_joint_names = _sim2sim_list(env_cfg, "hard_locked_joint_names", [])
             locked_joint_names = _sim2sim_list(env_cfg, "locked_joint_names", [])
             # get PD gain
-            kps = _gain_array(env_cfg.control.stiffness, joint_names, env_cfg.env.num_actions)
-            kds = _gain_array(env_cfg.control.damping, joint_names, env_cfg.env.num_actions)
+            kps = _gain_array(env_cfg.control.stiffness, joint_names, env_cfg.env.num_actions) * args.pd_kp_scale
+            kds = _gain_array(env_cfg.control.damping, joint_names, env_cfg.env.num_actions) * args.pd_kd_scale
 
             tau_limit = _sim2sim_tau_limits(env_cfg, joint_names)  # 定义关节力矩的限制
 
@@ -429,6 +632,13 @@ if __name__ == '__main__':
                 [env_cfg.init_state.default_joint_angles[joint_name] for joint_name in joint_names],
                 dtype=np.double,
             )
+            hard_locked_dof_pos = _sim2sim_joint_angles(env_cfg, hard_locked_joint_names)
+            locked_dof_pos = _sim2sim_joint_angles(env_cfg, locked_joint_names)
+            locked_stiffness = getattr(getattr(env_cfg, "sim2sim", None), "locked_stiffness", {})
+            locked_damping = getattr(getattr(env_cfg, "sim2sim", None), "locked_damping", {})
+            locked_kps = _gain_array(locked_stiffness, locked_joint_names, len(locked_joint_names)) * args.passive_pd_kp_scale
+            locked_kds = _gain_array(locked_damping, locked_joint_names, len(locked_joint_names)) * args.passive_pd_kd_scale
+            locked_tau_limit = 500. * np.ones(len(locked_joint_names), dtype=np.double)
 
     # load model
     root_path = os.path.join(LEGGED_GYM_ROOT_DIR, 'logs', args.task, 'exported_policies')
@@ -438,9 +648,15 @@ if __name__ == '__main__':
         model_path = os.path.join(root_path, jit_path[-1])
     else:
         model_path = os.path.join(root_path, args.load_model)
-    jit_name = os.listdir(model_path)
-    model_path = os.path.join(model_path,jit_name[-1])
+    jit_name = [name for name in os.listdir(model_path) if name.endswith(".jit")]
+    if not jit_name:
+        raise ValueError("No .jit policy found in this directory: " + model_path)
+    jit_name.sort()
+    model_path = os.path.join(model_path, jit_name[-1])
     policy = torch.jit.load(model_path)
     print("Load model from:", model_path)
 
-    run_mujoco(policy, Sim2simCfg(), env_cfg)
+    try:
+        run_mujoco(policy, Sim2simCfg(), env_cfg)
+    finally:
+        exit_flag = True

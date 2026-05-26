@@ -104,7 +104,7 @@ def export_policy(args):
     path = os.path.join(root_path, dir_name)
     exported_policy.export(path)
     print("Export policy to:", path)
-    
+
 if __name__ == '__main__':
     EXPORT_POLICY = True
     args = get_args()
@@ -113,4 +113,3 @@ if __name__ == '__main__':
     if args.checkpoint == None:
         args.checkpoint = -1
     export_policy(args)
-    

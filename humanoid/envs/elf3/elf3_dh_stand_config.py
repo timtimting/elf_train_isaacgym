@@ -96,17 +96,21 @@ class Elf3DHStandCfg(LeggedRobotCfg):
             'r_ankle_x_joint',
         ]
 
+        # Keep this empty by default. Hard-resetting internal joints every
+        # MuJoCo step can inject kinematic artifacts through contacts.
+        hard_locked_joint_names = []
+
         torque_limits = {
-            'l_hip_y_joint': 150,
-            'l_hip_x_joint': 150,
-            'l_hip_z_joint': 45,
-            'l_knee_y_joint': 150,
+            'l_hip_y_joint': 100,
+            'l_hip_x_joint': 100,
+            'l_hip_z_joint': 35,
+            'l_knee_y_joint': 100,
             'l_ankle_y_joint': 40,
             'l_ankle_x_joint': 15,
-            'r_hip_y_joint': 150,
-            'r_hip_x_joint': 150,
-            'r_hip_z_joint': 45,
-            'r_knee_y_joint': 150,
+            'r_hip_y_joint': 100,
+            'r_hip_x_joint': 100,
+            'r_hip_z_joint': 35,
+            'r_knee_y_joint': 100,
             'r_ankle_y_joint': 40,
             'r_ankle_x_joint': 15,
         }
@@ -131,6 +135,71 @@ class Elf3DHStandCfg(LeggedRobotCfg):
             'r_wrist_y_joint',
             'r_wrist_z_joint',
         ]
+
+        # Match the fixed-joint poses in elf3_12dof.urdf. Leaving these at the
+        # MuJoCo XML zero pose changes the arm posture, mass distribution, and
+        # sim2sim contact behavior.
+        locked_joint_angles = {
+            'waist_y_joint': 0.0,
+            'waist_x_joint': 0.0,
+            'waist_z_joint': 0.0,
+            'l_shoulder_y_joint': 0.5,
+            'l_shoulder_x_joint': 0.3,
+            'l_shoulder_z_joint': -0.1,
+            'l_elbow_y_joint': -0.2,
+            'l_wrist_x_joint': 0.0,
+            'l_wrist_y_joint': 0.0,
+            'l_wrist_z_joint': 0.0,
+            'r_shoulder_y_joint': 0.5,
+            'r_shoulder_x_joint': -0.3,
+            'r_shoulder_z_joint': 0.1,
+            'r_elbow_y_joint': -0.2,
+            'r_wrist_x_joint': 0.0,
+            'r_wrist_y_joint': 0.0,
+            'r_wrist_z_joint': 0.0,
+        }
+
+        # Servo gains used only by MuJoCo sim2sim to approximate the fixed joints
+        # in elf3_12dof.urdf. Hard resetting these joints every step injects energy.
+        locked_stiffness = {
+            'waist_y_joint': 1000,
+            'waist_x_joint': 1000,
+            'waist_z_joint': 1200,
+            'l_shoulder_y_joint': 55,
+            'l_shoulder_x_joint': 55,
+            'l_shoulder_z_joint': 20,
+            'l_elbow_y_joint': 55,
+            'l_wrist_x_joint': 20,
+            'l_wrist_y_joint': 20,
+            'l_wrist_z_joint': 20,
+            'r_shoulder_y_joint': 55,
+            'r_shoulder_x_joint': 55,
+            'r_shoulder_z_joint': 20,
+            'r_elbow_y_joint': 55,
+            'r_wrist_x_joint': 20,
+            'r_wrist_y_joint': 20,
+            'r_wrist_z_joint': 20,
+        }
+
+        locked_damping = {
+            'waist_y_joint': 60,
+            'waist_x_joint': 60,
+            'waist_z_joint': 70,
+            'l_shoulder_y_joint': 3,
+            'l_shoulder_x_joint': 3,
+            'l_shoulder_z_joint': 1.2,
+            'l_elbow_y_joint': 3,
+            'l_wrist_x_joint': 1.2,
+            'l_wrist_y_joint': 1.2,
+            'l_wrist_z_joint': 1.2,
+            'r_shoulder_y_joint': 3,
+            'r_shoulder_x_joint': 3,
+            'r_shoulder_z_joint': 1.2,
+            'r_elbow_y_joint': 3,
+            'r_wrist_x_joint': 1.2,
+            'r_wrist_y_joint': 1.2,
+            'r_wrist_z_joint': 1.2,
+        }
 
     class terrain(LeggedRobotCfg.terrain):
         # mesh_type = 'plane'
@@ -233,18 +302,18 @@ class Elf3DHStandCfg(LeggedRobotCfg):
             # 'waist_z': 0 , #300,
 
             # Left Leg (6 DOF)
-            'l_hip_z_joint': 150,
             'l_hip_x_joint': 100,
             'l_hip_y_joint': 100,
-            'l_knee_y_joint': 200,
+            'l_hip_z_joint': 80,
+            'l_knee_y_joint': 100,
             'l_ankle_y_joint': 50,
             'l_ankle_x_joint': 20,
 
             # Right Leg (6 DOF)
-            'r_hip_z_joint': 150,
             'r_hip_x_joint': 100,
             'r_hip_y_joint': 100,
-            'r_knee_y_joint': 200,
+            'r_hip_z_joint': 80,
+            'r_knee_y_joint': 100,
             'r_ankle_y_joint': 50,
             'r_ankle_x_joint': 20,
 
@@ -274,17 +343,17 @@ class Elf3DHStandCfg(LeggedRobotCfg):
             # 'waist_z': 0 , #3,
 
             # Left Leg (6 DOF)
-            'l_hip_z_joint': 2,
             'l_hip_x_joint': 2,
             'l_hip_y_joint': 2,
+            'l_hip_z_joint': 2,
             'l_knee_y_joint': 2,
             'l_ankle_y_joint': 1,
             'l_ankle_x_joint': 1,
 
             # Right Leg (6 DOF)
-            'r_hip_z_joint': 2,
             'r_hip_x_joint': 2,
             'r_hip_y_joint': 2,
+            'r_hip_z_joint': 2,
             'r_knee_y_joint': 2,
             'r_ankle_y_joint': 1,
             'r_ankle_x_joint': 1,
@@ -342,6 +411,8 @@ class Elf3DHStandCfg(LeggedRobotCfg):
         push_interval_s = 4 # every this second, push robot
         update_step = 2000 * 4 # after this count, increase push_duration index
         push_duration = [0, 0.05, 0.1, 0.15, 0.2, 0.25] # increase push duration during training
+        # max_push_vel_xy = 1.0
+        # max_push_ang_vel = 0.8
         max_push_vel_xy = 0.6
         max_push_ang_vel = 0.4
 
@@ -454,6 +525,9 @@ class Elf3DHStandCfg(LeggedRobotCfg):
         sw_switch = True # use stand_com_thresholdhttps://copilot.microsoft.com/ or not
 
         class ranges:
+            # lin_vel_x = [-0.8,1.5] # min max [m/s]
+            # lin_vel_y = [-0.8, 0.8]   # min max [m/s]
+            # ang_vel_yaw = [-1.0, 1.0]    # min max [rad/s]
             lin_vel_x = [-0.4, 0.8] # min max [m/s] 
             lin_vel_y = [-0.4, 0.4]   # min max [m/s]
             ang_vel_yaw = [-0.6, 0.6]    # min max [rad/s]
@@ -464,7 +538,7 @@ class Elf3DHStandCfg(LeggedRobotCfg):
         soft_dof_vel_limit = 0.9
         soft_torque_limit = 0.9
         base_height_target = 0.98 # 0.98
-        foot_min_dist = 0.15  # 0.5 # 0.15
+        foot_min_dist = 0.3  # 0.5 # 0.15
         foot_max_dist = 1.0 # 0.75 # 1.0
 
         # final_swing_joint_pos = final_swing_joint_delta_pos + default_pos
